@@ -1,0 +1,9 @@
+RESULTADOS DE LA PRUEBA DE RENDIMIENTO - GET https://quickpizza.grafana.com/api/quotes
+
+Configuración: 10 usuarios, ramp-up 10 s, 5 repeticiones (50 peticiones esperadas)
+
+Cantidad de peticiones ejecutadas (# Samples): ____
+Tiempo promedio (Average, ms):                 ____
+Porcentaje de error (Error %):                 ____
+
+(Completar con los valores del Summary Report, fila TOTAL, después de ejecutar el plan.)

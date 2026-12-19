@@ -1,0 +1,117 @@
+name: Pruebas EF
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  appium:
+    name: Pruebas con Appium (login, envios, anulacion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Habilitar KVM para el emulador
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Instalar Appium
+        run: |
+          npm install -g appium
+          appium driver install uiautomator2
+
+      - name: Ejecutar las pruebas dos veces seguidas en el emulador
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            nohup appium > appium.log 2>&1 &
+            until curl -s http://127.0.0.1:4723/status > /dev/null; do sleep 2; done
+            mvn -B clean verify
+            mvn -B clean verify
+
+      - name: Guardar reporte de Serenity
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reporte-serenity
+          path: |
+            target/site/serenity
+            appium.log
+
+  jmeter:
+    name: Prueba de rendimiento con JMeter
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Instalar JMeter
+        run: |
+          curl -sL https://archive.apache.org/dist/jmeter/binaries/apache-jmeter-5.6.3.tgz | tar xz
+
+      - name: Ejecutar el plan
+        run: |
+          apache-jmeter-5.6.3/bin/jmeter -n -t jmeter/plan_quickpizza.jmx -l jmeter/resultados.jtl -e -o jmeter/reporte
+
+      - name: Calcular el resumen
+        run: |
+          python3 - <<'PY'
+          import csv
+          filas = list(csv.DictReader(open('jmeter/resultados.jtl', encoding='utf-8')))
+          total = len(filas)
+          promedio = sum(int(f['elapsed']) for f in filas) / total
+          errores = sum(1 for f in filas if f['success'].lower() != 'true')
+          pct = errores * 100 / total
+          texto = (
+              "RESULTADOS DE LA PRUEBA DE RENDIMIENTO - GET https://quickpizza.grafana.com/api/quotes\n\n"
+              "Configuración: 10 usuarios, ramp-up 10 s, 5 repeticiones\n\n"
+              f"Cantidad de peticiones ejecutadas: {total}\n"
+              f"Tiempo promedio: {promedio:.0f} ms\n"
+              f"Porcentaje de error: {pct:.2f} %\n"
+          )
+          open('jmeter/resultados_jmeter.txt', 'w', encoding='utf-8').write(texto)
+          open('resumen.md', 'w', encoding='utf-8').write(
+              "| Label | # Samples | Average (ms) | Error % |\n|---|---|---|---|\n"
+              f"| TOTAL | {total} | {promedio:.0f} | {pct:.2f}% |\n")
+          PY
+          cat jmeter/resultados_jmeter.txt
+          cat resumen.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Guardar los resultados en el repositorio
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add jmeter/resultados_jmeter.txt jmeter/resultados.jtl
+          git commit -m "Resultados de JMeter" || echo "sin cambios"
+          git pull --rebase
+          git push
+
+      - name: Guardar el reporte de JMeter
+        uses: actions/upload-artifact@v4
+        with:
+          name: reporte-jmeter
+          path: jmeter/reporte
